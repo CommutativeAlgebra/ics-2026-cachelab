@@ -22,6 +22,54 @@ int is_transpose(int M, int N, int A[N][M], int B[M][N]);
 char transpose_submit_desc[] = "Transpose submission";
 void transpose_submit(int M, int N, int A[N][M], int B[M][N])
 {
+    int buf[8];
+
+    if (M == 64 && N == 64) {
+        for (int r = 0; r < N; r += 8) {
+            for (int c = 0; c < M; c += 8) {
+                /* Stage the top-right quadrant in the upper four B lines. */
+                for (int i = r; i < r + 4; ++i) {
+                    for (int k = 0; k < 8; ++k)
+                        buf[k] = A[i][c + k];
+                    for (int k = 0; k < 4; ++k) {
+                        B[c + k][i] = buf[k];
+                        B[c + k][i + 4] = buf[k + 4];
+                    }
+                }
+
+                /* Finish each upper B line before writing its conflicting mate. */
+                for (int j = c; j < c + 4; ++j) {
+                    for (int k = 0; k < 4; ++k)
+                        buf[k] = A[r + 4 + k][j];
+                    for (int k = 0; k < 4; ++k)
+                        buf[4 + k] = B[j][r + 4 + k];
+                    for (int k = 0; k < 4; ++k)
+                        B[j][r + 4 + k] = buf[k];
+                    for (int k = 0; k < 4; ++k)
+                        B[j + 4][r + k] = buf[4 + k];
+                }
+
+                for (int i = r + 4; i < r + 8; ++i) {
+                    for (int k = 0; k < 4; ++k)
+                        buf[k] = A[i][c + 4 + k];
+                    for (int k = 0; k < 4; ++k)
+                        B[c + 4 + k][i] = buf[k];
+                }
+            }
+        }
+        return;
+    }
+
+    /* Stream along eight output rows, reading a whole input strip first. */
+    for (int c = 0; c < M; c += 8) {
+        int width = M - c < 8 ? M - c : 8;
+        for (int i = 0; i < N; ++i) {
+            for (int k = 0; k < width; ++k)
+                buf[k] = A[i][c + k];
+            for (int k = 0; k < width; ++k)
+                B[c + k][i] = buf[k];
+        }
+    }
 }
 
 /*
